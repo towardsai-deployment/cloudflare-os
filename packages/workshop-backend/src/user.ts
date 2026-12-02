@@ -1629,6 +1629,11 @@ export class UserDurableObject extends DurableObject<Cloudflare.Env> {
     if (config.provider === "cloudflare-auto-router") {
       throw new Error("The Auto Router model runs only through an AI Gateway.");
     }
+    // In AI Gateway mode an "openai-compatible" model runs at a route under the deployment's own
+    // gateway, signed with the keys it stores, so only an admin may add one (AdminApi.addGatewayModel).
+    if (models && config.provider === "openai-compatible") {
+      throw new Error("OpenAI-compatible models are added by an admin, in the Models tab.");
+    }
     for (let limit of [config.contextWindow, config.outputLimit]) {
       if (limit !== undefined && !(Number.isSafeInteger(limit) && limit > 0)) {
         throw new Error("Token limits must be positive integers.");
@@ -1637,7 +1642,8 @@ export class UserDurableObject extends DurableObject<Cloudflare.Env> {
 
     // capnweb-validate lets through properties that RedactedAiModelConfig omits, and these are a
     // deployment's to set on its own models.
-    let {reasoning, compactionInputBudget, behavesLike, capabilities, ...own} = config;
+    let {reasoning, compactionInputBudget, behavesLike, capabilities, gatewayPath, cost, ...own} =
+        config;
 
     profile.type = "agent";
     this.storage.aiModels.put({profile, config: own});

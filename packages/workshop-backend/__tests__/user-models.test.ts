@@ -42,6 +42,20 @@ async function userWithModel() {
 }
 
 describe("UserDurableObject model editing", () => {
+  it("never stores a gateway route or price a user sends", async () => {
+    const { user, stored } = await userWithModel();
+    const direct: AiModelConfig = {
+      provider: "openai-compatible", model: "local", apiToken: "",
+      apiUrl: "http://127.0.0.1:8790/v1", gatewayPath: "anthropic/v1", cost: { input: 1, output: 2 },
+    };
+    const profile = { ...PROFILE, id: "compatible" };
+    await user.addModel(profile, direct);
+    expect(await stored(profile.id)).toEqual({
+      profile,
+      config: { provider: "openai-compatible", model: "local", apiToken: "", apiUrl: direct.apiUrl },
+    });
+  });
+
   it("replaces secrets that are supplied, and drops headers that are omitted", async () => {
     const { user, stored } = await userWithModel();
     await user.updateModel(PROFILE, {
@@ -288,6 +302,18 @@ describe("UserDurableObject gateway model modes", () => {
       await expect(user.addModel(PROFILE, auto))
           .rejects.toThrow(providerUnavailable("cloudflare-auto-router"));
     }, { addedProviders: ["google", "ollama", "cloudflare-auto-router"] }));
+
+    // Its models run at a route under the deployment's gateway, signed with the keys it stores,
+    // so a user can't add one even with the provider enabled, nor smuggle in a route of their own.
+    it("refuses an OpenAI-compatible model, which only an admin adds", () => inGatewayUser(async user => {
+      const compatible: AiModelConfig = {
+        provider: "openai-compatible", model: "any", apiToken: "",
+        gatewayPath: "anthropic/v1", cost: { input: 0, output: 0 },
+      };
+      await expect(user.addModel(PROFILE, compatible))
+          .rejects.toThrow("OpenAI-compatible models are added by an admin, in the Models tab.");
+      expect(storedModel(user, PROFILE.id)).toBeUndefined();
+    }, { addedProviders: ["openai-compatible"] }));
 
     // As when a provider leaves CF_AI_GATEWAY_PROVIDERS: the model stays and runs, uneditable.
     it("keeps a model whose provider an admin turned off again", () => {
