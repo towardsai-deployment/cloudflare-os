@@ -40,6 +40,7 @@ const API_TOKEN_PLACEHOLDERS: Record<AiModelProvider, string> = {
   google: 'AIza...',
   cloudflare: 'Cloudflare API token',
   ollama: '(optional)',
+  'openai-compatible': '(optional)',
   // Never shown: Auto Router's one model is the deployment's (see AiGatewayInfo.enabledProviders).
   'cloudflare-auto-router': '',
 }
@@ -49,8 +50,10 @@ const API_TOKEN_PLACEHOLDERS: Record<AiModelProvider, string> = {
 // SDK always sends a key, and the Workers AI endpoint can't be redirected to a proxy.
 const TOKEN_OPTIONAL_WITH_HEADERS: ReadonlySet<AiModelProvider> = new Set(['anthropic', 'openai'])
 
+// An Ollama server needs no key, and an OpenAI-compatible endpoint may not either (or takes one
+// that expires, such as a Google Cloud access token for Vertex AI, which is pasted in as the token).
 const isTokenRequired = (provider: AiModelProvider, headerRows: readonly HeaderRow[]) =>
-  provider !== 'ollama' &&
+  provider !== 'ollama' && provider !== 'openai-compatible' &&
   !(TOKEN_OPTIONAL_WITH_HEADERS.has(provider) && headerRowsToRecord(headerRows) !== undefined)
 
 // Example used in the custom-model placeholders for providers that have no suggested models
@@ -211,6 +214,7 @@ export default function AddModelModal({ visible, onCancel, onSuccess, authentica
     }
 
     const isOllama = selection?.provider === 'ollama'
+    const isCompatible = selection?.provider === 'openai-compatible'
     const isCloudflare = selection?.provider === 'cloudflare'
     const showCredentials = !gatewayMode
 
@@ -226,6 +230,10 @@ export default function AddModelModal({ visible, onCancel, onSuccess, authentica
 
     if (showCredentials && isOllama && !apiUrl.trim()) {
       newErrors.apiUrl = 'Please enter the Ollama API URL'
+    }
+
+    if (showCredentials && isCompatible && !/^https?:\/\/\S+$/.test(apiUrl.trim())) {
+      newErrors.apiUrl = 'Please enter the URL of the OpenAI-compatible API'
     }
 
     if (parseTokenLimit(contextWindow) === null) {
@@ -306,6 +314,7 @@ export default function AddModelModal({ visible, onCancel, onSuccess, authentica
   const showCustomFields = selection?.type === 'custom'
   const example = selection ? exampleModel(selection.provider) : null
   const isOllama = selection?.provider === 'ollama'
+  const isCompatible = selection?.provider === 'openai-compatible'
   const isCloudflare = selection?.provider === 'cloudflare'
   const showCredentials = !gatewayMode
   const tokenRequired = selection !== null && isTokenRequired(selection.provider, headerRows)
@@ -416,6 +425,8 @@ export default function AddModelModal({ visible, onCancel, onSuccess, authentica
               description={
                 isOllama
                   ? 'Optional for local Ollama access'
+                  : isCompatible
+                  ? 'Sent as a Bearer token, if the endpoint needs one. For Vertex AI, a Google Cloud access token (gcloud auth print-access-token), which expires after an hour.'
                   : isCloudflare
                   ? 'An API token with Workers AI Read + Edit permissions (in the dashboard: Workers AI > Use REST API > Create a Workers AI API Token)'
                   : TOKEN_OPTIONAL_WITH_HEADERS.has(selection.provider)
@@ -425,6 +436,19 @@ export default function AddModelModal({ visible, onCancel, onSuccess, authentica
               value={effectiveApiToken}
               onValueChange={(v) => { setApiToken(v); setErrors(prev => ({ ...prev, apiToken: '' })) }}
               error={errors.apiToken}
+            />
+          )}
+
+          {/* The API URL of an OpenAI-compatible endpoint, which has no default */}
+          {showCredentials && isCompatible && (
+            <Input
+              label="API URL"
+              placeholder="https://<region>-aiplatform.googleapis.com/v1/projects/<project>/locations/<region>/endpoints/openapi"
+              description="The base of the endpoint's Chat Completions API, without the trailing /chat/completions"
+              value={apiUrl}
+              onChange={(e) => { setApiUrl(e.target.value); setErrors(prev => ({ ...prev, apiUrl: '' })) }}
+              error={errors.apiUrl}
+              variant={errors.apiUrl ? 'error' : 'default'}
             />
           )}
 
@@ -450,7 +474,7 @@ export default function AddModelModal({ visible, onCancel, onSuccess, authentica
               <Collapsible.DefaultPanel>
                 <div className="space-y-4">
                   {/* Ollama shows its API URL above; Workers AI's endpoint is derived from the account ID. */}
-                  {showCredentials && !isOllama && !isCloudflare && (
+                  {showCredentials && !isOllama && !isCompatible && !isCloudflare && (
                     <Input
                       label="API URL"
                       placeholder="https://..."

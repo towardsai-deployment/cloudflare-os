@@ -1,7 +1,7 @@
 import { useRef, useState, type FormEvent } from 'react'
 import { Autocomplete, Button, Input, Select } from '@cloudflare/kumo'
 import { Plus } from '@phosphor-icons/react'
-import { REASONING_LEVELS } from '@gadgets/workshop-shared/api'
+import { REASONING_LEVELS, isGatewayPath } from '@gadgets/workshop-shared/api'
 import type {
   AiModelProvider,
   GatewayModel,
@@ -29,6 +29,15 @@ const MODEL_ID = {
   label: 'Model ID',
   description:
     'The model’s name in the provider’s API. Chats and preferences refer to the model by it.',
+}
+const GATEWAY_PATH = {
+  label: 'Gateway route',
+  placeholder: 'google-vertex-ai/v1/projects/<project>/locations/<region>/endpoints/openapi',
+  description:
+    'Where the deployment’s AI Gateway serves the model’s Chat Completions API, without the ' +
+    'trailing /chat/completions. The gateway signs requests with the key stored for that ' +
+    'provider under its Provider Keys.',
+  error: 'Enter a route under the gateway, such as google-vertex-ai/v1/…/endpoints/openapi',
 }
 const TEST_HELP =
   'Test sends the model described here one request with no reasoning level set and one at each ' +
@@ -76,6 +85,7 @@ export const AddGatewayModelForm = ({
   const [name, setName] = useState('')
   const [contextWindow, setContextWindow] = useState('')
   const [outputLimit, setOutputLimit] = useState('')
+  const [gatewayPath, setGatewayPath] = useState('')
   const [chosenBehavesLike, setChosenBehavesLike] = useState<string | null>(null)
   // What is stated of the model: null and an empty list each state nothing.
   const [imageInput, setImageInput] = useState<boolean | null>(null)
@@ -93,6 +103,7 @@ export const AddGatewayModelForm = ({
   const nameRef = useRef<HTMLInputElement>(null)
   const contextWindowRef = useRef<HTMLInputElement>(null)
   const outputLimitRef = useRef<HTMLInputElement>(null)
+  const gatewayPathRef = useRef<HTMLInputElement>(null)
 
   const provider = providers.includes(chosenProvider) ? chosenProvider : providers[0]
   const behavesLikeOffered = behavesLikeOptions.filter((option) => option.provider === provider)
@@ -103,6 +114,10 @@ export const AddGatewayModelForm = ({
   const offered = suggestions?.models.filter((suggestion) =>
     suggestion.provider === provider && suggestion.id.toLowerCase().includes(typed)) ?? []
   const contextWindowTokens = parseTokenLimit(contextWindow)
+  // Only an OpenAI-compatible model is reached at a route of its own (GatewayModel.gatewayPath).
+  const needsGatewayPath = provider === 'openai-compatible'
+  const route = gatewayPath.trim()
+  const routeValid = !needsGatewayPath || isGatewayPath(route)
   const outputLimitTokens = parseTokenLimit(outputLimit)
   const fields = [
     { ref: idRef, error: id.trim() ? undefined : 'Enter the model ID' },
@@ -112,15 +127,16 @@ export const AddGatewayModelForm = ({
       ref: outputLimitRef,
       error: outputLimitTokens === null ? `${TOKEN_LIMIT_ERROR}, or leave this blank` : undefined,
     },
+    { ref: gatewayPathRef, error: routeValid ? undefined : GATEWAY_PATH.error },
   ]
-  const [idError, nameError, contextWindowError, outputLimitError] =
+  const [idError, nameError, contextWindowError, outputLimitError, gatewayPathError] =
     fields.map((field) => (errorsShown ? field.error : undefined))
   const capabilities: GatewayModelCapabilities = {
     ...(imageInput !== null && { imageInput }),
     ...(reasoningLevels.length > 0 && { reasoningLevels }),
   }
   const model: GatewayModel | null =
-    id.trim() && name.trim() && contextWindowTokens && outputLimitTokens !== null
+    id.trim() && name.trim() && contextWindowTokens && outputLimitTokens !== null && routeValid
       ? {
           provider,
           id: id.trim(),
@@ -129,6 +145,7 @@ export const AddGatewayModelForm = ({
           ...(outputLimitTokens && { outputLimit: outputLimitTokens }),
           ...(behavesLike && { behavesLike: behavesLike.id }),
           ...(Object.keys(capabilities).length > 0 && { capabilities }),
+          ...(needsGatewayPath && { gatewayPath: route }),
         }
       : null
   // A test is kept under the model it is of. The form comes to describe another model without an
@@ -157,6 +174,7 @@ export const AddGatewayModelForm = ({
     setName('')
     setContextWindow('')
     setOutputLimit('')
+    setGatewayPath('')
     setChosenBehavesLike(null)
     setImageInput(null)
     setReasoningLevels([])
@@ -320,6 +338,20 @@ export const AddGatewayModelForm = ({
         error={outputLimitError}
         aria-invalid={outputLimitError !== undefined}
       />
+      {needsGatewayPath && (
+        <Input
+          ref={gatewayPathRef}
+          label={GATEWAY_PATH.label}
+          placeholder={GATEWAY_PATH.placeholder}
+          description={GATEWAY_PATH.description}
+          className="font-mono"
+          value={gatewayPath}
+          disabled={disabled}
+          onChange={edit(setGatewayPath)}
+          error={gatewayPathError}
+          aria-invalid={gatewayPathError !== undefined}
+        />
+      )}
       {behavesLikeOffered.length > 0 && (
         <Select<string | null>
           label="Behaves like"
