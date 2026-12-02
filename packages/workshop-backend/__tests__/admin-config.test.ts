@@ -259,6 +259,26 @@ describe("admin config gateway models", () => {
     expect(config.addedModels).toStrictEqual([{ ...added, behavesLike: "claude-opus-5-5" }]);
   });
 
+  it("requires a gateway route on an OpenAI-compatible model, and refuses one elsewhere", () => {
+    const VERTEX = "google-vertex-ai/v1/projects/p-1/locations/us-south1/endpoints/openapi";
+    let compatible = { ...added, provider: "openai-compatible" as const };
+    expect(sanitizeAddedModel({ ...compatible, gatewayPath: ` ${VERTEX} ` }))
+        .toStrictEqual({ ...compatible, gatewayPath: VERTEX });
+    for (let gatewayPath of [undefined, "", "  ", 5, "/google-vertex-ai/v1", "google-vertex-ai/",
+                             "a//b", "a/../b", "./a", "a b", "a?x=1", "a#b", "x".repeat(301)]) {
+      expect(sanitizeAddedModel({ ...compatible, gatewayPath })).toBeUndefined();
+    }
+    expect(sanitizeAddedModel({ ...added, gatewayPath: VERTEX })).toBeUndefined();
+    // A blank route on another provider's model reads as absent.
+    expect(sanitizeAddedModel({ ...added, gatewayPath: " " })).toStrictEqual(added);
+
+    let config = parseAdminConfig(JSON.stringify({ addedModels: [
+      { ...compatible, id: "kept", gatewayPath: VERTEX },
+      { ...compatible, id: "dropped" },
+    ] }));
+    expect(config.addedModels).toStrictEqual([{ ...compatible, id: "kept", gatewayPath: VERTEX }]);
+  });
+
   it("keeps the well-formed part of what an added model is stated to do", () => {
     let stated = (capabilities: unknown) => sanitizeAddedModel({ ...added, capabilities });
     expect(stated({ imageInput: false, reasoningLevels: ["off", "high"], strictTools: true }))

@@ -309,7 +309,10 @@ class AuthenticatedApiImpl extends RpcTarget implements AuthenticatedApi {
     if (models) {
       return {
         enabled: true,
-        enabledProviders: models.addableProviders,
+        // A user's model has no route of its own under the gateway, which an "openai-compatible"
+        // one needs (see GatewayModel.gatewayPath), so only an admin may add one.
+        enabledProviders: models.addableProviders
+            .filter(provider => provider !== "openai-compatible"),
         builtInModelIds: models.all.map(model => model.id),
         userModelsEnabled: models.userModels,
       };

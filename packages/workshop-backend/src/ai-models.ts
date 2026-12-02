@@ -30,7 +30,7 @@ import { DecisionAnswer, DecisionModelBinding, DecisionRequest } from "./decisio
 import DECISION_MODEL_BINDING_TYPES from "./decision-model-binding.txt";
 import {
   AiChatAuthorInfo, AiModelConfig, AiModelProvider, BuiltInReasoning, GatewayModelCapabilities,
-  REASONING_LEVELS, ReasoningLevel, SUGGESTED_MODELS, WORKERS_AI_OUTPUT_LIMIT,
+  REASONING_LEVELS, ReasoningLevel, SUGGESTED_MODELS, WORKERS_AI_OUTPUT_LIMIT, isGatewayPath,
 } from "@gadgets/workshop-shared/api";
 import { traceChat } from "./agent-tracing.js";
 import {
@@ -302,6 +302,35 @@ function workersAiCompat(catalog: CatalogEntry | undefined): OpenAICompletionsCo
   };
 }
 
+// The pi model descriptor for an "openai-compatible" model whose Chat Completions API is at
+// `baseUrl`, directly or through AI Gateway. Nothing is known about such a model but what its
+// config states (limits, capabilities, a model it behaves like), so it is assumed to take text
+// only and not to reason, and is sent no "developer" role and no `store` flag, which many
+// compatible servers reject or silently drop (see the ollama case in getModelDirect()).
+function openAiCompatibleModel(config: AiModelConfig, baseUrl: string,
+                               catalog: CatalogEntry | undefined,
+                               window: { contextWindow: number, maxTokens: number }): Model<Api> {
+  return {
+    id: config.model,
+    name: catalog?.name ?? config.model,
+    api: "openai-completions",
+    provider: "openai-compatible",
+    baseUrl,
+    reasoning: catalog?.reasoning ?? false,
+    input: catalog?.input ?? ["text"],
+    cost: catalog?.cost ?? ZERO_COST,
+    ...window,
+    // As for Workers AI: a level map makes pi send an effort on every request, so the descriptor
+    // carries one only when a level is set.
+    ...(config.reasoning !== undefined ? { thinkingLevelMap: catalog?.thinkingLevelMap } : {}),
+    compat: {
+      supportsStore: false,
+      supportsDeveloperRole: false,
+      ...(catalog?.compat as OpenAICompletionsCompat | undefined),
+    },
+  };
+}
+
 // Build the pi model descriptor for reaching a provider's own native API through an AI Gateway
 // (the platform's or a user's). `gatewayUrl` is a gateway root -- over HTTPS
 // (https://gateway.ai.cloudflare.com/v1/{accountId}/{gateway}) or, for binding-routed requests,
@@ -312,7 +341,8 @@ function workersAiCompat(catalog: CatalogEntry | undefined): OpenAICompletionsCo
 // native API, since the translation drops provider features pi relies on (extended thinking,
 // Anthropic cache_control prompt caching, the OpenAI Responses API). Billing -- including unified
 // billing on a user's own gateway -- is orthogonal to which API a request speaks. Returns
-// undefined for providers AI Gateway cannot serve (ollama).
+// undefined for providers AI Gateway cannot serve (ollama), and for an "openai-compatible"
+// model with no gateway route of its own.
 function gatewayNativeModel(config: AiModelConfig, gatewayUrl: string): Model<Api> | undefined {
   const catalog = gatewayCatalogModel(config);
   const window = modelTokenWindow(config, catalog);
@@ -386,6 +416,12 @@ function gatewayNativeModel(config: AiModelConfig, gatewayUrl: string): Model<Ap
         ...(config.reasoning !== undefined ? { thinkingLevelMap: catalog?.thinkingLevelMap } : {}),
         compat: workersAiCompat(catalog),
       };
+    case "openai-compatible":
+      // The added model's own route under the gateway, which authenticates it with the provider
+      // key stored for that route (Google Vertex AI's service account, for instance). A model
+      // without one -- a user's, which only an admin's added model can be -- has no route.
+      if (!config.gatewayPath || !isGatewayPath(config.gatewayPath)) return undefined;
+      return openAiCompatibleModel(config, `${gatewayUrl}/${config.gatewayPath}`, catalog, window);
     case "cloudflare-auto-router":
       // Auto Router answers on the gateway's /compat route in Chat Completions format whichever
       // model it picks, so the descriptor claims only what every candidate has: text and image
@@ -1139,6 +1175,15 @@ function getModelDirect(config: AiModelConfig, sessionAffinity?: string): ModelH
           thinkingLevelMap: catalog?.thinkingLevelMap,
           compat: catalog?.compat,
         },
+        ...directAuth(config, "Authorization"),
+        sessionAffinity,
+      });
+    case "openai-compatible":
+      if (!config.apiUrl) {
+        throw new Error(`Model "${config.model}" is OpenAI-compatible and needs the URL of its API.`);
+      }
+      return makeHandle({
+        model: openAiCompatibleModel(config, stripTrailingSlashes(config.apiUrl), catalog, window),
         ...directAuth(config, "Authorization"),
         sessionAffinity,
       });

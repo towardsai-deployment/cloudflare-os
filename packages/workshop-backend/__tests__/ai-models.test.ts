@@ -2379,3 +2379,82 @@ describe("getDecisionModel routing", () => {
     });
   });
 });
+
+describe("OpenAI-compatible models", () => {
+  const VERTEX_PATH = "google-vertex-ai/v1/projects/p-1/locations/us-south1/endpoints/openapi";
+
+  beforeEach(() => {
+    capturedRequests.length = 0;
+  });
+
+  it("call a direct endpoint's Chat Completions API at the URL given", async () => {
+    const handle = getModel(env({ CF_AI_GATEWAY: undefined }), {
+      provider: "openai-compatible",
+      model: "qwen/qwen3-coder",
+      apiToken: "direct-api-token",
+      apiUrl: "https://us-south1-aiplatform.googleapis.com/v1/projects/p-1/locations/" +
+          "us-south1/endpoints/openapi/",
+      contextWindow: 200_000,
+      outputLimit: 16_000,
+    }, INITIATOR);
+
+    expect(handle.model).toMatchObject({
+      api: "openai-completions",
+      id: "qwen/qwen3-coder",
+      reasoning: false,
+      input: ["text"],
+      contextWindow: 200_000,
+      maxTokens: 16_000,
+    });
+    const request = await captureRequest(handle);
+    expect(request.url).toBe("https://us-south1-aiplatform.googleapis.com/v1/projects/p-1/" +
+        "locations/us-south1/endpoints/openapi/chat/completions");
+    expect(request.headers.get("authorization")).toBe("Bearer direct-api-token");
+    let body = JSON.parse(request.body);
+    expect(body.model).toBe("qwen/qwen3-coder");
+    // Many compatible servers reject OpenAI's `store` flag, so none is sent.
+    expect(body.store).toBeUndefined();
+  }, 15000);
+
+  it("need a URL outside AI Gateway", () => {
+    expect(() => getModel(env({ CF_AI_GATEWAY: undefined }),
+        { provider: "openai-compatible", model: "m", apiToken: "" }, INITIATOR))
+        .toThrow(/needs the URL of its API/);
+  });
+
+  it("run through the gateway at the added model's own route, with the gateway's keys",
+      async () => {
+    const handle = getModel(env({ CF_AI_GATEWAY_PROVIDERS: "openai-compatible" }), {
+      provider: "openai-compatible",
+      model: "qwen/qwen3-coder",
+      apiToken: "",
+      gatewayPath: VERTEX_PATH,
+    }, INITIATOR);
+
+    expect(handle.model.baseUrl).toBe(
+        `https://gateway.ai.cloudflare.com/v1/gateway-account-id/platform-gateway/${VERTEX_PATH}`);
+    const request = await captureRequest(handle);
+    expect(request.url).toBe(
+        "https://gateway.ai.cloudflare.com/v1/gateway-account-id/platform-gateway/" +
+        `${VERTEX_PATH}/chat/completions`);
+    expect(request.headers.get("cf-aig-authorization")).toBe("Bearer gateway-token");
+    expect(request.headers.get("authorization")).toBeNull();
+  }, 15000);
+
+  it("ride the Workers AI binding when the deployment has one", () => {
+    const binding = { fetch: vi.fn() } as unknown as Ai;
+    const handle = getModel(env({ WORKERS_AI: binding }), {
+      provider: "openai-compatible", model: "m", apiToken: "", gatewayPath: VERTEX_PATH,
+    }, INITIATOR);
+    expect(handle.model.baseUrl).toBe(
+        `https://workers-binding.ai/ai-gateway/gateways/platform-gateway/${VERTEX_PATH}`);
+  });
+
+  it("have no gateway route without a well-formed path of their own", () => {
+    for (let gatewayPath of [undefined, "", "../openai", "/abs"]) {
+      expect(() => getModel(env(), {
+        provider: "openai-compatible", model: "m", apiToken: "", gatewayPath,
+      }, INITIATOR)).toThrow(/not supported through AI Gateway/);
+    }
+  });
+});

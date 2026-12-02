@@ -174,7 +174,9 @@ describe("AdminSettings records each admin's change before making it", () => {
       setting: "modelOrder", key: "anthropic", after: JSON.stringify(anthropic.toReversed()),
     }]);
 
-    const providers = ["anthropic", "cloudflare-auto-router", "cloudflare", "openai", "google"];
+    const providers = [
+      "anthropic", "cloudflare-auto-router", "cloudflare", "openai", "google", "openai-compatible",
+    ];
     await inDo(admin => admin.setGatewayProviderOrder(providers, ACTOR));
     expect(records()[1]!.changes).toStrictEqual(
         [{ setting: "providerOrder", before: "[]", after: JSON.stringify(providers) }]);

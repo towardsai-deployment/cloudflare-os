@@ -16,10 +16,11 @@ const QUICK_MODEL_ID = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
 
 /**
  * Providers AI Gateway serves: the ones gatewayNativeModel() in ai-models.ts has a route for.
- * Ollama has none, so a model added under it could never run.
+ * Ollama has none, so a model added under it could never run. An "openai-compatible" model's
+ * route is its own gatewayPath, so only the models an admin adds under it have one.
  */
 const GATEWAY_PROVIDERS: ReadonlySet<string> = new Set<AiModelProvider>([
-  "anthropic", "openai", "google", "cloudflare", "cloudflare-auto-router",
+  "anthropic", "openai", "google", "cloudflare", "cloudflare-auto-router", "openai-compatible",
 ]);
 
 /** The providers a model may be added under: the gateway's, less Auto Router's, which has one. */
@@ -55,6 +56,7 @@ export function gatewayModelConfig(model: AdminModel): AiModelConfig {
     // An added model's limits travel in the config, which token budgeting reads ahead of the
     // catalog. A suggested model's are the catalog's own.
     ...(model.added ? tokenLimits(model) : {}),
+    ...(model.gatewayPath !== undefined ? { gatewayPath: model.gatewayPath } : {}),
   };
 }
 

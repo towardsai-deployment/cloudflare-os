@@ -25,6 +25,14 @@ function env(overrides: Partial<Cloudflare.Env> = {}): Cloudflare.Env {
   } as Cloudflare.Env;
 }
 
+
+// An "openai-compatible" model runs only at a gateway route of its own (GatewayModel.gatewayPath),
+// so a probe of what a provider can run gives one to that provider's model.
+const routeOf = (provider: AiModelProvider) =>
+  provider === "openai-compatible" ? { gatewayPath: "custom-provider/v1" } : {};
+const probe = (provider: AiModelProvider) =>
+  ({ provider, model: "test-model", apiToken: "", ...routeOf(provider) });
+
 describe("AiGatewayConfig transport selection", () => {
   const binding = { gateway: () => ({}) } as unknown as Ai;
   // All providers can use the Workers AI binding, so a tokenless config works.
@@ -304,7 +312,7 @@ describe("GatewayModels", () => {
       ...Object.keys(SUGGESTED_MODELS.cloudflare),
     ]);
     expect(models.providerSettings.map(({ provider }) => provider)).toEqual(
-        ["openai", "anthropic", "cloudflare-auto-router", "cloudflare", "google"]);
+        ["openai", "anthropic", "cloudflare-auto-router", "cloudflare", "google", "openai-compatible"]);
     expect(models.addableProviders).toEqual(["openai", "anthropic", "cloudflare"]);
   });
 
@@ -641,7 +649,9 @@ describe("GatewayModels", () => {
   });
 
   describe("providers", () => {
-    const CATALOG_ORDER = ["cloudflare-auto-router", "cloudflare", "anthropic", "openai", "google"];
+    const CATALOG_ORDER = [
+      "cloudflare-auto-router", "cloudflare", "anthropic", "openai", "google", "openai-compatible",
+    ];
     const GEMINI = "gemini-4-neon";
     it("enables the environment's, and the ones an admin added that the gateway serves", () => {
       expect([...gatewayModels({}, "anthropic").providers]).toEqual(["anthropic"]);
@@ -689,11 +699,12 @@ describe("GatewayModels", () => {
             { provider: "anthropic", enabledBy: "environment" },
             { provider: "openai" },
             { provider: "google", enabledBy: "admin" },
+            { provider: "openai-compatible" },
           ]);
       // The environment's listing comes first, so a provider it lists can't be turned off.
       expect(gatewayModels({ addedProviders: ["anthropic", "cloudflare"] }, "anthropic")
           .providerSettings.map(({ enabledBy }) => enabledBy))
-          .toEqual([undefined, "admin", "environment", undefined, undefined]);
+          .toEqual([undefined, "admin", "environment", undefined, undefined, undefined]);
     });
 
     it("builds with google enabled by an admin on a deployment that has no token", async () => {
@@ -723,7 +734,7 @@ describe("GatewayModels", () => {
       "offers an added model on %s only if the gateway can route it", (provider) => {
     const unroutable = (() => {
       try {
-        getModel(gatewayEnv(provider), { provider, model: "test-model", apiToken: "" }, USER);
+        getModel(gatewayEnv(provider), probe(provider), USER);
         return false;
       } catch (err) {
         return String(err).includes("is not supported through AI Gateway");
@@ -732,14 +743,14 @@ describe("GatewayModels", () => {
     const addable = !unroutable && provider !== "cloudflare-auto-router";
 
     const models = gatewayModels({
-      addedModels: [{ provider, id: "test-model", name: "Test", contextWindow: 1000 }],
+      addedModels: [{ provider, id: "test-model", name: "Test", contextWindow: 1000, ...routeOf(provider) }],
     }, provider);
     expect(models.get("test-model")?.provider).toBe(addable ? provider : undefined);
     expect(models.resolve("test-model")?.config.provider).toBe(addable ? provider : undefined);
 
     expect(models.addableProviders).toEqual(addable ? [provider] : []);
     const add = () => gatewayModels({}, provider).assertAddable(
-        { provider, id: "test-model", name: "Test", contextWindow: 1000 });
+        { provider, id: "test-model", name: "Test", contextWindow: 1000, ...routeOf(provider) });
     if (unroutable) {
       expect(add).toThrow(`Provider "${provider}" is not served through AI Gateway.`);
     } else if (!addable) {

@@ -3711,9 +3711,30 @@ export type CloudflareAccountOption = {
 /**
  * Supported AI providers. "cloudflare-auto-router" is AI Gateway's Auto Router, which picks the
  * model behind each request (see AUTO_ROUTER_MODEL_ID); it exists only inside a gateway.
+ * "openai-compatible" is any endpoint that speaks OpenAI's Chat Completions API, such as Google
+ * Vertex AI's `endpoints/openapi`: reached directly at the config's `apiUrl`, or through AI Gateway
+ * at an added model's `gatewayPath`.
  */
 export type AiModelProvider =
-    "openai" | "anthropic" | "google" | "cloudflare" | "ollama" | "cloudflare-auto-router";
+    "openai" | "anthropic" | "google" | "cloudflare" | "ollama" | "cloudflare-auto-router" |
+    "openai-compatible";
+
+/**
+ * Longest `gatewayPath` an "openai-compatible" gateway model may carry (see
+ * GatewayModel.gatewayPath).
+ */
+export const MAX_GATEWAY_PATH_LENGTH = 300;
+
+/**
+ * Whether `value` is a well-formed GatewayModel.gatewayPath: segments of URL-safe characters
+ * separated by single slashes, with no leading or trailing slash and no `.` or `..` segment, so
+ * that it can only name a route under the deployment's own gateway.
+ */
+export function isGatewayPath(value: string): boolean {
+  if (!value || value.length > MAX_GATEWAY_PATH_LENGTH) return false;
+  return value.split("/").every(segment =>
+      /^[A-Za-z0-9._~@:-]+$/.test(segment) && segment !== "." && segment !== "..");
+}
 
 /** The model ID of AI Gateway's Auto Router, the one model of "cloudflare-auto-router". */
 export const AUTO_ROUTER_MODEL_ID = "cloudflare/auto";
@@ -3877,6 +3898,16 @@ export type GatewayModel = {
    * own ID, where each stated fact comes ahead of what `behavesLike` lends.
    */
   capabilities?: GatewayModelCapabilities;
+
+  /**
+   * For provider "openai-compatible" only, where it is required: the route under the
+   * deployment's AI Gateway that serves the model's Chat Completions API, without the trailing
+   * `/chat/completions`. For example
+   * `google-vertex-ai/v1/projects/<project>/locations/<region>/endpoints/openapi`, which the
+   * gateway authenticates with the Google Vertex AI key stored in its Provider Keys. See
+   * isGatewayPath for its form.
+   */
+  gatewayPath?: string;
 };
 
 /** A model a deployment provides through AI Gateway, as its admin sees it. */
@@ -3986,9 +4017,18 @@ export type AiModelConfig = {
   /**
    * URL of the API. If not specified, use the default for the provider. Overriding the URL is
    * useful in order to use AI proxy products like Cloudflare's AI gateway, or even to use an
-   * alternative provider that provides a compatible API.
+   * alternative provider that provides a compatible API. Required for provider
+   * "openai-compatible" outside AI Gateway mode, where it is used as given: the base that
+   * `/chat/completions` is appended to.
    */
   apiUrl?: string;
+
+  /**
+   * For provider "openai-compatible" in AI Gateway mode: the route under the gateway that
+   * serves the model (see GatewayModel.gatewayPath). Set from the deployment's added model, never
+   * by a user.
+   */
+  gatewayPath?: string;
 
   /**
    * Additional HTTP headers to send with every request to the provider, keyed by header name.
@@ -4216,6 +4256,10 @@ const SUGGESTED_MODEL_CATALOG = {
     "gemini-3.6-flash": {name: "Gemini 3.6 Flash", contextWindow: 1048576, hidden: true},
   },
   "ollama": {
+  },
+  // No built-in models: every one is added, by a user with its URL or by an admin with its
+  // gateway route (see GatewayModel.gatewayPath).
+  "openai-compatible": {
   },
 } satisfies Record<AiModelProvider, Record<string, SuggestedModel>>;
 

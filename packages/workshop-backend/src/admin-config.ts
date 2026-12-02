@@ -10,7 +10,7 @@
 // here — it stays env-var driven so it can't be changed by a compromised admin session. Everything
 // here is enabled by default; the admin UI opts things *out*.
 
-import { AdminSettingChange, AiModelProvider, AmbientGatekeeperMode, BlueprintBinding, BlueprintMetadata, BlueprintOutput, DEFAULT_BANNER_COLOR, GatewayModel, GatewayModelCapabilities, GatewayModelMode, GatewayModelSettings, MAX_ADMIN_AUDIT_RETENTION_DAYS, MAX_UPDATE_CHECK_INTERVAL_MINUTES, MAX_UPDATE_HOURS, OutputFormatOffer, REASONING_LEVELS, SUGGESTED_MODELS, isAdminWorkspaceAccess, isAmbientGatekeeperMode, isBannerColor, isGatewayModelMode, isOutputIcon, isReasoningLevel } from "@gadgets/workshop-shared/api";
+import { AdminSettingChange, AiModelProvider, AmbientGatekeeperMode, BlueprintBinding, BlueprintMetadata, BlueprintOutput, DEFAULT_BANNER_COLOR, GatewayModel, GatewayModelCapabilities, GatewayModelMode, GatewayModelSettings, MAX_ADMIN_AUDIT_RETENTION_DAYS, MAX_UPDATE_CHECK_INTERVAL_MINUTES, MAX_UPDATE_HOURS, OutputFormatOffer, REASONING_LEVELS, SUGGESTED_MODELS, isAdminWorkspaceAccess, isAmbientGatekeeperMode, isBannerColor, isGatewayModelMode, isGatewayPath, isOutputIcon, isReasoningLevel } from "@gadgets/workshop-shared/api";
 import { SupportedResource, getResourceTypeId } from "@gadgets/workshop-shared/gatekeeper";
 import { adminSettingChange } from "./admin-access.js";
 import { canonicalJson } from "./canonical-json.js";
@@ -231,7 +231,7 @@ const MAX_ADDED_MODEL_TEXT = 200;
  */
 export function sanitizeAddedModel(value: unknown): GatewayModel | undefined {
   if (!value || typeof value !== "object") return undefined;
-  let {provider, id, name, contextWindow, outputLimit, behavesLike, capabilities} =
+  let {provider, id, name, contextWindow, outputLimit, behavesLike, capabilities, gatewayPath} =
       value as Partial<GatewayModel>;
   if (!isProvider(provider)) return undefined;
   if (typeof id !== "string" || typeof name !== "string") return undefined;
@@ -246,11 +246,18 @@ export function sanitizeAddedModel(value: unknown): GatewayModel | undefined {
   behavesLike = typeof behavesLike === "string" ? behavesLike.trim() : "";
   if (behavesLike.length > MAX_ADDED_MODEL_TEXT) return undefined;
   capabilities = sanitizeCapabilities(capabilities);
+  // An "openai-compatible" model is reached only at its own route under the gateway, so it must
+  // have one; no other provider's model may carry one.
+  gatewayPath = typeof gatewayPath === "string" ? gatewayPath.trim() : "";
+  if (provider === "openai-compatible" ? !isGatewayPath(gatewayPath) : gatewayPath) {
+    return undefined;
+  }
   return {
     provider, id, name, contextWindow,
     ...(outputLimit === undefined ? {} : {outputLimit}),
     ...(behavesLike ? {behavesLike} : {}),
     ...(capabilities ? {capabilities} : {}),
+    ...(gatewayPath ? {gatewayPath} : {}),
   };
 }
 
