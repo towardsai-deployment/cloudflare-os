@@ -3736,6 +3736,31 @@ export function isGatewayPath(value: string): boolean {
       /^[A-Za-z0-9._~@:-]+$/.test(segment) && segment !== "." && segment !== "..");
 }
 
+/**
+ * A price an admin states for an "openai-compatible" gateway model, in USD per million tokens.
+ * AI Gateway knows no price for a custom route, so the Workshop sends this one with every request
+ * (the `cf-aig-custom-cost` header) for the gateway's Logs and Analytics to cost the call, and
+ * prices the call's usage from it.
+ */
+export type GatewayModelCost = {
+  /** USD per million input tokens. */
+  input: number;
+  /** USD per million output tokens. */
+  output: number;
+  /** USD per million cached input tokens, when the provider prices them apart. */
+  cacheRead?: number;
+};
+
+/** The well-formed GatewayModelCost in `value`, or undefined: non-negative finite numbers only. */
+export function sanitizeGatewayModelCost(value: unknown): GatewayModelCost | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  let {input, output, cacheRead} = value as Partial<GatewayModelCost>;
+  let price = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n) && n >= 0;
+  if (!price(input) || !price(output)) return undefined;
+  if (cacheRead !== undefined && !price(cacheRead)) return undefined;
+  return {input, output, ...(cacheRead !== undefined ? {cacheRead} : {})};
+}
+
 /** The model ID of AI Gateway's Auto Router, the one model of "cloudflare-auto-router". */
 export const AUTO_ROUTER_MODEL_ID = "cloudflare/auto";
 
@@ -3908,6 +3933,12 @@ export type GatewayModel = {
    * isGatewayPath for its form.
    */
   gatewayPath?: string;
+
+  /**
+   * For provider "openai-compatible" only: the price the admin states, which AI Gateway can't know
+   * for a custom route. Absent, the gateway's Logs show the call's tokens but no cost.
+   */
+  cost?: GatewayModelCost;
 };
 
 /** A model a deployment provides through AI Gateway, as its admin sees it. */
@@ -4029,6 +4060,12 @@ export type AiModelConfig = {
    * by a user.
    */
   gatewayPath?: string;
+
+  /**
+   * For provider "openai-compatible" in AI Gateway mode: the price of the deployment's added model
+   * (see GatewayModel.cost). Set from the deployment's added model, never by a user.
+   */
+  cost?: GatewayModelCost;
 
   /**
    * Additional HTTP headers to send with every request to the provider, keyed by header name.

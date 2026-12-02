@@ -2450,6 +2450,45 @@ describe("OpenAI-compatible models", () => {
         `https://workers-binding.ai/ai-gateway/gateways/platform-gateway/${VERTEX_PATH}`);
   });
 
+  it("send the configured output limit as max_tokens when the caller sets none", async () => {
+    const handle = getModel(env({ CF_AI_GATEWAY: undefined }), {
+      provider: "openai-compatible", model: "m", apiToken: "", apiUrl: "https://compat.example/v1",
+      contextWindow: 200_000, outputLimit: 16_000,
+    }, INITIATOR);
+    const body = JSON.parse((await captureRequest(handle)).body);
+    expect(body.max_tokens).toBe(16_000);
+    expect(body.max_completion_tokens).toBeUndefined();
+    expect(body.prompt_cache_retention).toBeUndefined();
+    expect(body.reasoning_effort).toBeUndefined();
+  }, 15000);
+
+  it("price a gateway call through AI Gateway's custom-cost header, and a direct one not", async () => {
+    const priced = {
+      provider: "openai-compatible" as const, model: "m", apiToken: "", gatewayPath: VERTEX_PATH,
+      cost: { input: 0.2, output: 1.62, cacheRead: 0.02 },
+    };
+    const handle = getModel(env({ CF_AI_GATEWAY_PROVIDERS: "openai-compatible" }), priced, INITIATOR);
+    expect(handle.model.cost).toMatchObject({ input: 0.2, output: 1.62, cacheRead: 0.02 });
+    const request = await captureRequest(handle);
+    expect(JSON.parse(request.headers.get("cf-aig-custom-cost")!)).toEqual({
+      per_token_in: 0.2 / 1_000_000, per_token_out: 1.62 / 1_000_000,
+      per_cache_read_token: 0.02 / 1_000_000,
+    });
+
+    capturedRequests.length = 0;
+    const direct = getModel(env({ CF_AI_GATEWAY: undefined }),
+        { ...priced, apiUrl: "https://compat.example/v1" }, INITIATOR);
+    expect((await captureRequest(direct)).headers.get("cf-aig-custom-cost")).toBeNull();
+  }, 15000);
+
+  it("stay on the deployment's gateway for a user who routes through their own", () => {
+    const handle = getModel(env({ CF_AI_GATEWAY_PROVIDERS: "openai-compatible" }), {
+      provider: "openai-compatible", model: "m", apiToken: "", gatewayPath: VERTEX_PATH,
+    }, INITIATOR, { userGateway: { accountId: "user-account", apiKey: "user-token" } });
+    expect(handle.model.baseUrl).toBe(
+        `https://gateway.ai.cloudflare.com/v1/gateway-account-id/platform-gateway/${VERTEX_PATH}`);
+  });
+
   it("have no gateway route without a well-formed path of their own", () => {
     for (let gatewayPath of [undefined, "", "../openai", "/abs"]) {
       expect(() => getModel(env(), {

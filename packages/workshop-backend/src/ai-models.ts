@@ -31,6 +31,7 @@ import DECISION_MODEL_BINDING_TYPES from "./decision-model-binding.txt";
 import {
   AiChatAuthorInfo, AiModelConfig, AiModelProvider, BuiltInReasoning, GatewayModelCapabilities,
   REASONING_LEVELS, ReasoningLevel, SUGGESTED_MODELS, WORKERS_AI_OUTPUT_LIMIT, isGatewayPath,
+  type GatewayModelCost,
 } from "@gadgets/workshop-shared/api";
 import { traceChat } from "./agent-tracing.js";
 import {
@@ -303,13 +304,17 @@ function workersAiCompat(catalog: CatalogEntry | undefined): OpenAICompletionsCo
 }
 
 // The pi model descriptor for an "openai-compatible" model whose Chat Completions API is at
-// `baseUrl`, directly or through AI Gateway. Nothing is known about such a model but what its
-// config states (limits, capabilities, a model it behaves like), so it is assumed to take text
-// only and not to reason, and is sent no "developer" role and no `store` flag, which many
-// compatible servers reject or silently drop (see the ollama case in getModelDirect()).
+// `baseUrl`, directly or (`viaGateway`) through AI Gateway. Nothing is known about such a model but
+// what its config states (limits, capabilities, price, a model it behaves like), so it is assumed
+// to take text only and not to reason. The compat settings are the ones the pilot's fork sent its
+// Vertex models (2bc62aa3), which many compatible servers need: no "developer" role, no `store`
+// flag, the limit as `max_tokens`, no strict tool schemas, no long prompt-cache retention, and a
+// reasoning effort only for a model stated to reason.
 function openAiCompatibleModel(config: AiModelConfig, baseUrl: string,
                                catalog: CatalogEntry | undefined,
-                               window: { contextWindow: number, maxTokens: number }): Model<Api> {
+                               window: { contextWindow: number, maxTokens: number },
+                               viaGateway: boolean): Model<Api> {
+  const price = config.cost;
   return {
     id: config.model,
     name: catalog?.name ?? config.model,
@@ -318,7 +323,10 @@ function openAiCompatibleModel(config: AiModelConfig, baseUrl: string,
     baseUrl,
     reasoning: catalog?.reasoning ?? false,
     input: catalog?.input ?? ["text"],
-    cost: catalog?.cost ?? ZERO_COST,
+    // pi prices each call's usage from this, per million tokens.
+    cost: price
+        ? { ...ZERO_COST, input: price.input, output: price.output, cacheRead: price.cacheRead ?? 0 }
+        : catalog?.cost ?? ZERO_COST,
     ...window,
     // As for Workers AI: a level map makes pi send an effort on every request, so the descriptor
     // carries one only when a level is set.
@@ -326,9 +334,25 @@ function openAiCompatibleModel(config: AiModelConfig, baseUrl: string,
     compat: {
       supportsStore: false,
       supportsDeveloperRole: false,
+      maxTokensField: "max_tokens",
+      supportsStrictMode: false,
+      supportsLongCacheRetention: false,
+      supportsReasoningEffort: catalog?.reasoning === true,
       ...(catalog?.compat as OpenAICompletionsCompat | undefined),
     },
+    // AI Gateway knows no price for a custom route; this header gives it one per call, so its Logs
+    // and Analytics cost the request. Only the gateway reads it, so a direct call sends none.
+    ...(viaGateway && price ? { headers: { "cf-aig-custom-cost": customCostHeader(price) } } : {}),
   };
+}
+
+// AI Gateway's custom-cost header: USD per token, from the per-million-token price.
+function customCostHeader(price: GatewayModelCost): string {
+  return JSON.stringify({
+    per_token_in: price.input / 1_000_000,
+    per_token_out: price.output / 1_000_000,
+    ...(price.cacheRead !== undefined ? { per_cache_read_token: price.cacheRead / 1_000_000 } : {}),
+  });
 }
 
 // Build the pi model descriptor for reaching a provider's own native API through an AI Gateway
@@ -421,7 +445,8 @@ function gatewayNativeModel(config: AiModelConfig, gatewayUrl: string): Model<Ap
       // key stored for that route (Google Vertex AI's service account, for instance). A model
       // without one -- a user's, which only an admin's added model can be -- has no route.
       if (!config.gatewayPath || !isGatewayPath(config.gatewayPath)) return undefined;
-      return openAiCompatibleModel(config, `${gatewayUrl}/${config.gatewayPath}`, catalog, window);
+      return openAiCompatibleModel(
+          config, `${gatewayUrl}/${config.gatewayPath}`, catalog, window, true);
     case "cloudflare-auto-router":
       // Auto Router answers on the gateway's /compat route in Chat Completions format whichever
       // model it picks, so the descriptor claims only what every candidate has: text and image
@@ -638,6 +663,12 @@ function makeHandle(args: HandleArgs): ModelHandle {
                     ? { effort: "low" } : { thinkingEnabled: false })
                 : {}),
         ...options,
+        // An "openai-compatible" model has no SUGGESTED_MODELS entry, so callers that size a
+        // response from it (agent-compaction's token limits) pass no maxTokens; send the model's
+        // configured output limit rather than leave the provider's own cap in charge (the pilot's
+        // fork did the same, 96354137).
+        ...(args.model.provider === "openai-compatible" && options.maxTokens === undefined
+            ? { maxTokens: args.model.maxTokens } : {}),
         ...(fetch !== undefined ? { fetch } : {}),
         ...(args.apiKey !== undefined ? { apiKey: args.apiKey } : {}),
         ...(Object.keys(headers).length > 0 ? { headers } : {}),
@@ -877,7 +908,10 @@ export function getModel(env: Cloudflare.Env, config: AiModelConfig,
   // BYOK: a connected user's own Cloudflare account pays for everything (all providers, including
   // Workers AI), routed through the user's own AI Gateway with unified billing. Honored regardless
   // of whether a platform AI Gateway is configured, so connected users are always billed correctly.
-  if (options.userGateway) {
+  // Except a deployment's "openai-compatible" model: its route and the key it is signed with are the
+  // deployment's own gateway's, which a user's gateway has neither of, so it stays on the platform
+  // gateway (as the pilot's fork kept its open models, 2bc62aa3).
+  if (options.userGateway && config.provider !== "openai-compatible") {
     return getModelViaUserGateway(
         config, buildMetadata(initiator, options.metadata), options.userGateway,
         options.sessionAffinity);
@@ -1183,7 +1217,8 @@ function getModelDirect(config: AiModelConfig, sessionAffinity?: string): ModelH
         throw new Error(`Model "${config.model}" is OpenAI-compatible and needs the URL of its API.`);
       }
       return makeHandle({
-        model: openAiCompatibleModel(config, stripTrailingSlashes(config.apiUrl), catalog, window),
+        model: openAiCompatibleModel(
+            config, stripTrailingSlashes(config.apiUrl), catalog, window, false),
         ...directAuth(config, "Authorization"),
         sessionAffinity,
       });

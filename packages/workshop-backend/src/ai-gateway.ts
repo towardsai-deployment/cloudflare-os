@@ -57,6 +57,7 @@ export function gatewayModelConfig(model: AdminModel): AiModelConfig {
     // catalog. A suggested model's are the catalog's own.
     ...(model.added ? tokenLimits(model) : {}),
     ...(model.gatewayPath !== undefined ? { gatewayPath: model.gatewayPath } : {}),
+    ...(model.cost !== undefined ? { cost: model.cost } : {}),
   };
 }
 

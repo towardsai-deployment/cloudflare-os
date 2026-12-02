@@ -279,6 +279,21 @@ describe("admin config gateway models", () => {
     expect(config.addedModels).toStrictEqual([{ ...compatible, id: "kept", gatewayPath: VERTEX }]);
   });
 
+  it("keeps a well-formed price on an OpenAI-compatible model only", () => {
+    const VERTEX = "google-vertex-ai/v1/projects/p-1/locations/us-south1/endpoints/openapi";
+    let compatible = { ...added, provider: "openai-compatible" as const, gatewayPath: VERTEX };
+    expect(sanitizeAddedModel({ ...compatible, cost: { input: 0.2, output: 1.62, cacheRead: 0.02, x: 1 } }))
+        .toStrictEqual({ ...compatible, cost: { input: 0.2, output: 1.62, cacheRead: 0.02 } });
+    expect(sanitizeAddedModel({ ...compatible, cost: { input: 0, output: 0 } }))
+        .toStrictEqual({ ...compatible, cost: { input: 0, output: 0 } });
+    // A malformed price refuses the model rather than dropping the price.
+    for (let cost of [null, 5, [], {}, { input: 1 }, { input: -1, output: 1 },
+                      { input: 1, output: Number.NaN }, { input: 1, output: 1, cacheRead: "0" }]) {
+      expect(sanitizeAddedModel({ ...compatible, cost })).toBeUndefined();
+    }
+    expect(sanitizeAddedModel({ ...added, cost: { input: 1, output: 1 } })).toBeUndefined();
+  });
+
   it("keeps the well-formed part of what an added model is stated to do", () => {
     let stated = (capabilities: unknown) => sanitizeAddedModel({ ...added, capabilities });
     expect(stated({ imageInput: false, reasoningLevels: ["off", "high"], strictTools: true }))
