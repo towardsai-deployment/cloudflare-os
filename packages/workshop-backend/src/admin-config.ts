@@ -455,8 +455,11 @@ export function normalizeAdminConfig(p: Partial<AdminConfig>): AdminConfig {
       ? p.modelsDevSuggestions
       : DEFAULT_ADMIN_CONFIG.modelsDevSuggestions,
     // A config stored before the flag existed counts as saved, so a seed set on an existing
-    // deployment never overrides what its admins chose.
-    modelsSaved: typeof p.modelsSaved === "boolean" ? p.modelsSaved : true,
+    // deployment never overrides what its admins chose. One that holds none of the Models tab's
+    // fields was stored before that tab existed, when no admin could choose them, so it doesn't.
+    modelsSaved: typeof p.modelsSaved === "boolean"
+      ? p.modelsSaved
+      : ADMIN_CONFIG_SEED_FIELDS.some(field => Object.hasOwn(p, field)),
     updateChecksEnabled: typeof p.updateChecksEnabled === "boolean"
       ? p.updateChecksEnabled
       : DEFAULT_ADMIN_CONFIG.updateChecksEnabled,

@@ -627,6 +627,22 @@ describe("ADMIN_CONFIG_SEED", () => {
     expect(config.modelSettings).toEqual({});
   });
 
+  it("still decides a config stored before the Models tab existed, which has none of its fields", () => {
+    // What a deployment stored before the Models tab: other settings only, and no flag.
+    let preModels: Partial<AdminConfig> = {
+      signupsEnabled: false, userSearchEnabled: true, siteName: "acme", siteLogoConfigured: false,
+      instanceInstructions: "", announcement: "", banner: DEFAULT_ADMIN_CONFIG.banner,
+      accentColor: "", disabledResources: {}, disabledGatekeepers: [],
+      ambientGatekeeperModes: {}, formats: [],
+    };
+    let config = effectiveAdminConfig(preModels, SEED);
+    expect(config.modelsSaved).toBe(false);
+    expect(config.siteName).toBe("acme");
+    expect(config.modelSettings).toEqual(SEED.modelSettings);
+    // Without a seed it reads as stored, with the Models tab's defaults.
+    expect(effectiveAdminConfig(preModels, {}).modelSettings).toEqual({});
+  });
+
   it("ends with a change to any Models tab field, compared by value", () => {
     let config = seeded({ ...SEED, modelSettings: {
       ...SEED.modelSettings, "claude-opus-5-5": { compactionInputBudget: 300000 } } });

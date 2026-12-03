@@ -143,7 +143,8 @@ export type AdminConfig = {
   /**
    * Whether an admin has changed one of the Models tab settings ADMIN_CONFIG_SEED may set (see
    * effectiveAdminConfig in admin-config.ts). Until then the seed decides them; from then on the
-   * stored values do. Absent from a config stored before this field existed, which counts as true.
+   * stored values do. Absent from a config stored before this field existed, which counts as true,
+   * unless that config holds none of the Models tab's fields (see normalizeAdminConfig).
    */
   modelsSaved: boolean;
   /**
